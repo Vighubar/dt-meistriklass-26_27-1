@@ -37,8 +37,4 @@ body {
 }
 
 .main {
-  flex: 3;
-
-  display: flex;
-  flex-flow: column;
 }
