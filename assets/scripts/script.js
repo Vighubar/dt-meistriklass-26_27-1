@@ -5,12 +5,23 @@ function initPage() {
 
 document.addEventListener("DOMContentLoaded", initPage);
 
-function inkBlob(cx, cy, radius) {
-  const lobes = 7 + Math.floor(Math.random() * 5);
-  const spin = Math.random() * Math.PI * 2;
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return function () {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function inkBlob(cx, cy, radius, random) {
+  const lobes = 7 + Math.floor(random() * 5);
+  const spin = random() * Math.PI * 2;
   return Array.from({ length: lobes }, (_, i) => {
     const angle = spin + (i / lobes) * Math.PI * 2;
-    const r = radius * (0.55 + Math.random() * 0.9);
+    const r = radius * (0.55 + random() * 0.9);
     return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r };
   });
 }
@@ -37,76 +48,82 @@ function drawInkBlob(ctx, points) {
   ctx.fill();
 }
 
-function shuffle(n) {
-  const slots = Array.from({ length: n }, (_, i) => i);
-  for (let i = n - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const swap = slots[i];
-    slots[i] = slots[j];
-    slots[j] = swap;
+function nextPoint(last, minX, minY, maxX, maxY, distance, random) {
+  let angle = last.angle + (random() - 0.5) * 2;
+  let x = last.x + Math.cos(angle) * distance;
+  let y = last.y + Math.sin(angle) * distance;
+  if (random() < 0.1) {
+    x = minX + random() * (maxX - minX);
+    y = minY + random() * (maxY - minY);
+  } else {
+    if (x < minX || x > maxX) angle = Math.PI - angle;
+    if (y < minY || y > maxY) angle = -angle;
+    x = Math.min(maxX, Math.max(minX, last.x + Math.cos(angle) * distance));
+    y = Math.min(maxY, Math.max(minY, last.y + Math.sin(angle) * distance));
   }
-  return slots;
+  return { x, y, angle };
 }
 
-function origin(index, cols, cells, width, height, size) {
-  const cx = ((index % cols) + 0.5) * (width / cols);
-  const cy = (Math.floor(index / cols) + 0.5) * (height / (cells / cols));
-  return {
-    x: Math.min(Math.max(0, cx - size / 2), width - size),
-    y: Math.min(Math.max(0, cy - size / 2), height - size),
-  };
-}
-
-function grow(positions, x0, y0, size, count, radius) {
+function grow(positions, x0, y0, size, count, radius, random) {
   const [minRadius, maxRadius] = radius;
   while (positions.length < count) {
     const last = positions[positions.length - 1];
-    const blobRadius = minRadius + Math.random() * (maxRadius - minRadius);
-    const step = Math.sqrt(blobRadius) + 2;
-    let angle = last.angle + (Math.random() - 0.5) * 2;
-    let x = last.x + Math.cos(angle) * step;
-    let y = last.y + Math.sin(angle) * step;
-    const maxX = x0 + size;
-    const maxY = y0 + size;
-    if (Math.random() < 0.1) {
-      x = x0 + Math.random() * size;
-      y = y0 + Math.random() * size;
-    } else {
-      if (x < x0 || x > maxX) angle = Math.PI - angle;
-      if (y < y0 || y > maxY) angle = -angle;
-      x = Math.min(maxX, Math.max(x0, last.x + Math.cos(angle) * step));
-      y = Math.min(maxY, Math.max(y0, last.y + Math.sin(angle) * step));
-    }
-    positions.push({ x, y, angle, blob: inkBlob(x, y, blobRadius) });
+    const blobRadius = minRadius + random() * (maxRadius - minRadius);
+    const padding = blobRadius;
+    const point = nextPoint(
+      last,
+      x0 + padding,
+      y0 + padding,
+      x0 + size - padding,
+      y0 + size - padding,
+      Math.sqrt(blobRadius) + 2,
+      random,
+    );
+    positions.push({
+      ...point,
+      blob: inkBlob(point.x, point.y, blobRadius, random),
+    });
   }
 }
 
-function makeLayer(spec, width, height) {
+function makeLayer(options, width, height) {
   let blocks = [];
-  let slots = [];
   let mark = null;
+  let random = null;
 
   return {
     sync(t) {
-      if (spec.reset(t) !== mark) {
+      if (options.reset(t) !== mark) {
         blocks = [];
-        slots = shuffle(spec.cells);
-        mark = spec.reset(t);
+        mark = options.reset(t);
+        random = mulberry32(options.seed(t));
       }
-      const count = spec.count(t);
+      const count = options.count(t);
+      const minX = options.padding;
+      const minY = options.padding;
+      const maxX = Math.max(minX, width - options.size - options.padding);
+      const maxY = Math.max(minY, height - options.size - options.padding);
+      const distance = options.size * 0.75;
       while (blocks.length < count) {
-        const at = origin(
-          slots[blocks.length],
-          spec.cols,
-          spec.cells,
-          width,
-          height,
-          spec.size,
-        );
+        const at = blocks.length
+          ? nextPoint(
+              blocks[blocks.length - 1],
+              minX,
+              minY,
+              maxX,
+              maxY,
+              distance,
+              random,
+            )
+          : {
+              x: maxX,
+              y: minY + random() * (maxY - minY),
+              angle: -Math.PI / 2,
+            };
         const positions = [
           {
-            x: at.x + spec.size / 2,
-            y: at.y + spec.size / 2,
+            x: at.x + options.size / 2,
+            y: at.y + options.size / 2,
             angle: -Math.PI / 2,
           },
         ];
@@ -114,11 +131,12 @@ function makeLayer(spec, width, height) {
           positions,
           at.x,
           at.y,
-          spec.size,
-          blocks.length === count - 1 ? spec.step(t) : spec.full,
-          spec.radius,
+          options.size,
+          blocks.length === count - 1 ? options.step(t) : options.full,
+          options.radius,
+          random,
         );
-        blocks.push({ x: at.x, y: at.y, positions });
+        blocks.push({ x: at.x, y: at.y, angle: at.angle, positions });
       }
       if (count > 0) {
         const current = blocks[count - 1];
@@ -126,16 +144,26 @@ function makeLayer(spec, width, height) {
           current.positions,
           current.x,
           current.y,
-          spec.size,
-          spec.step(t),
-          spec.radius,
+          options.size,
+          options.step(t),
+          options.radius,
+          random,
         );
       }
     },
     draw(ctx) {
-      for (const block of blocks)
-        for (let i = 1; i < block.positions.length; i++)
-          drawInkBlob(ctx, block.positions[i].blob);
+      const { main, blockHighlight, stepHighlight } = options.color;
+      for (let b = 0; b < blocks.length; b++) {
+        const positions = blocks[b].positions;
+        const isCurrentBlock = b === blocks.length - 1;
+        for (let i = 1; i < positions.length; i++) {
+          const isCurrentStep = isCurrentBlock && i === positions.length - 1;
+          ctx.fillStyle = main;
+          if (isCurrentBlock) ctx.fillStyle = blockHighlight;
+          if (isCurrentStep) ctx.fillStyle = stepHighlight;
+          drawInkBlob(ctx, positions[i].blob);
+        }
+      }
     },
   };
 }
@@ -148,13 +176,56 @@ function paintCanvas(canvas, time) {
     makeLayer(
       {
         reset: (t) => t.hour,
-        count: (t) => t.minute,
+        seed: (t) => Math.floor(t.unix / (t.minute * t.hour)),
+        count: (t) => t.minute + 1,
         step: (t) => t.second + 1,
         full: 60,
-        cells: 60,
-        cols: 10,
         size: blockSize,
-        radius: [blockSize * 0.1, blockSize * 0.05],
+        padding: 10,
+        radius: [blockSize * 0.15, blockSize * 0.025],
+        color: {
+          main: "rgb(255,0,0)",
+          blockHighlight: "rgb(255,128,128)",
+          stepHighlight: "rgb(255,200,200)",
+        },
+      },
+      width,
+      height,
+    ),
+    makeLayer(
+      {
+        reset: (t) => t.dayOfMonth,
+        seed: (t) => Math.floor(t.unix / 24),
+        count: (t) => t.hour + 1,
+        step: (t) => t.minute,
+        full: 60,
+        size: blockSize,
+        padding: 10,
+        radius: [blockSize * 0.15, blockSize * 0.025],
+        color: {
+          main: "rgb(0,0,255)",
+          blockHighlight: "rgb(128,128,255)",
+          stepHighlight: "rgb(200,200,255)",
+        },
+      },
+      width,
+      height,
+    ),
+    makeLayer(
+      {
+        reset: (t) => t.month,
+        seed: (t) => Math.floor(t.unix / t.daysInMonth),
+        count: (t) => t.dayOfMonth,
+        step: (t) => t.hour,
+        full: 60,
+        size: blockSize,
+        padding: 10,
+        radius: [blockSize * 0.15, blockSize * 0.025],
+        color: {
+          main: "rgb(0,255,0)",
+          blockHighlight: "rgb(128,255,128)",
+          stepHighlight: "rgb(200,255,200)",
+        },
       },
       width,
       height,

@@ -26,6 +26,7 @@ body {
   top: 0;
   height: 100dvh;
   min-width: 50ch;
+  max-width: fit-content;
   padding: 0.5rem;
   flex: 1;
 
@@ -36,5 +37,6 @@ body {
     "DRKM" 1;
 }
 
-.main {
+#canvas {
+  outline: 1px solid red;
 }
