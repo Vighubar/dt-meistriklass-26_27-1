@@ -18,99 +18,44 @@ function initPage() {
   if (!canvas) return;
 
   const ctx = canvas.getContext("2d");
-  const grid = createGrid(BLOCK_AMOUNT);
-  const stepX = (canvas.width - BLOCK_SIZE) / Math.max(BLOCK_AMOUNT - 1, 1);
-  const stepY = (canvas.height - BLOCK_SIZE) / Math.max(BLOCK_AMOUNT - 1, 1);
-  let block = null;
 
-  TIME.on("second", (t) => {
-    if (block && t.hour !== block.hour) {
-      grid.forEach((row) => row.fill(false));
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      block = null;
-    }
-
-    if (!block || t.minute !== block.minute) {
-      const { x, y } = pickBlock(grid, block);
-      grid[y][x] = true;
-      block = { x, y, minute: t.minute, hour: t.hour };
-    }
-
-    drawBlock(
-      ctx,
-      block.x * stepX - GAP / 2,
-      block.y * stepY - GAP / 2,
-      BLOCK_SIZE,
-      BLOCK_SIZE,
-      "red",
-    );
-  });
+  drawInkBlob(ctx, canvas.width / 2, canvas.height / 2, 280);
 }
 
 document.addEventListener("DOMContentLoaded", initPage);
 
-function createGrid(blockAmount) {
-  return Array.from({ length: blockAmount }, () =>
-    Array(blockAmount).fill(false),
-  );
-}
+function drawInkBlob(ctx, cx, cy, radius) {
+  const lobes = 7 + Math.floor(Math.random() * 5);
+  const spin = Math.random() * Math.PI * 2;
+  const points = [];
 
-function pickBlock(grid, previous) {
-  if (!previous)
-    return {
-      x: grid.length - 1,
-      y: Math.floor(Math.random() * grid.length),
-    };
-
-  if (Math.random() >= JUMP_CHANCE) {
-    const neighbours = NEIGHBOUR_OFFSETS.map(([dx, dy]) => ({
-      x: previous.x + dx,
-      y: previous.y + dy,
-    })).filter(({ x, y }) => grid[y]?.[x] === false);
-
-    if (neighbours.length)
-      return neighbours[Math.floor(Math.random() * neighbours.length)];
+  for (let i = 0; i < lobes; i++) {
+    const angle = spin + (i / lobes) * Math.PI * 2;
+    const r = radius * (0.55 + Math.random() * 0.9);
+    points.push({
+      x: cx + Math.cos(angle) * r,
+      y: cy + Math.sin(angle) * r,
+    });
   }
 
-  const free = grid.flatMap((row, y) =>
-    row.flatMap((isPainted, x) => (isPainted ? [] : [{ x, y }])),
-  );
-  if (!free.length)
-    return {
-      x: Math.floor(Math.random() * grid.length),
-      y: Math.floor(Math.random() * grid.length),
-    };
-
-  return free[Math.floor(Math.random() * free.length)];
-}
-
-function drawBlock(ctx, x, y, width, height, color) {
-  const size = Math.random() * (width / 2);
-  const shape = {
-    isCircle: Math.random() < 0.5,
-    x: x + Math.random() * (width / 2),
-    y: y + Math.random() * height,
-    size,
-    color: color,
-  };
-
-  ctx.save();
   ctx.beginPath();
-  ctx.rect(x, y, width, height);
-  ctx.clip();
+  ctx.moveTo(points[0].x, points[0].y);
 
-  drawShape(ctx, shape);
-  ctx.translate(2 * x + width, 0);
-  ctx.scale(-1, 1);
-  drawShape(ctx, shape);
+  for (let i = 0; i < lobes; i++) {
+    const p0 = points[(i - 1 + lobes) % lobes];
+    const p1 = points[i];
+    const p2 = points[(i + 1) % lobes];
+    const p3 = points[(i + 2) % lobes];
+    ctx.bezierCurveTo(
+      p1.x + (p2.x - p0.x) / 6,
+      p1.y + (p2.y - p0.y) / 6,
+      p2.x - (p3.x - p1.x) / 6,
+      p2.y - (p3.y - p1.y) / 6,
+      p2.x,
+      p2.y,
+    );
+  }
 
-  ctx.restore();
-}
-
-function drawShape(ctx, { isCircle, x, y, size, color }) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  if (isCircle) ctx.arc(x, y, size / 2, 0, Math.PI * 2);
-  else ctx.rect(x - size / 2, y - size / 2, size, size);
+  ctx.closePath();
   ctx.fill();
 }
