@@ -1,10 +1,24 @@
+// This file draws ink on the canvas. The ink follows the clock.
+//
+// You will mostly work in paintCanvas, at the bottom of this file.
+// Each makeLayer({ ... }) block is one layer of ink.
+// To add a layer, copy one of those blocks and change its settings.
+// The functions above paintCanvas are the tools. You can change the
+// numbers in them. You usually do not need to rewrite the functions.
+
 function initPage() {
+  // index.html has <canvas id="canvas">. This finds it and starts drawing.
+  // The canvas width and height in index.html set how big the picture is.
   const canvas = document.getElementById("canvas");
   if (canvas) paintCanvas(canvas, TIME);
 }
 
+// Wait until the page is ready, then start.
 document.addEventListener("DOMContentLoaded", initPage);
 
+// Makes random numbers that are the same on every computer.
+// The seed is the starting number. Same seed, same numbers.
+// Do not edit this function.
 function mulberry32(seed) {
   let state = seed >>> 0;
   return function () {
@@ -16,6 +30,10 @@ function mulberry32(seed) {
   };
 }
 
+// Builds one ink spot as a list of points around a center.
+// cx, cy is the center. radius is the size.
+// 7 is the smallest number of bumps. 5 is how many extra bumps it might add.
+// 0.55 is the shortest bump. 0.55 + 0.9 is the longest.
 function inkBlob(cx, cy, radius, random) {
   const lobes = 7 + Math.floor(random() * 5);
   const spin = random() * Math.PI * 2;
@@ -26,6 +44,8 @@ function inkBlob(cx, cy, radius, random) {
   });
 }
 
+// Draws one ink spot that was already built. Leave this alone
+// unless you want a different kind of outline.
 function drawInkBlob(ctx, points) {
   const n = points.length;
   ctx.beginPath();
@@ -48,6 +68,10 @@ function drawInkBlob(ctx, points) {
   ctx.fill();
 }
 
+// Steps from the previous point to the next one.
+// 0.1 is the chance of a random jump. 0.1 is 10%. 0.5 is half the time.
+// The 2 is how sharp the turn can be. Bigger means it can turn harder.
+// If a step would leave the box, it bounces back inside.
 function nextPoint(last, minX, minY, maxX, maxY, distance, random) {
   let angle = last.angle + (random() - 0.5) * 2;
   let x = last.x + Math.cos(angle) * distance;
@@ -64,6 +88,10 @@ function nextPoint(last, minX, minY, maxX, maxY, distance, random) {
   return { x, y, angle };
 }
 
+// Adds ink spots inside one square until there are `count` points.
+// The first point is only the starting place. It is not drawn.
+// Math.sqrt(blobRadius) + 2 is how far each new spot steps.
+// Make the 2 bigger if you want the spots farther apart.
 function grow(positions, x0, y0, size, count, radius, random) {
   const [minRadius, maxRadius] = radius;
   while (positions.length < count) {
@@ -86,13 +114,18 @@ function grow(positions, x0, y0, size, count, radius, random) {
   }
 }
 
+// One layer is a chain of blocks. Each block is a square full of ink spots.
+// The chain grows from the block before it, the same way spots grow inside a block.
+// options is the settings object you write in paintCanvas.
 function makeLayer(options, width, height) {
   let blocks = [];
   let mark = null;
   let random = null;
 
   return {
+    // Update the blocks for this moment in time.
     sync(t) {
+      // When reset changes (a new hour, a new day, ...), start this layer over.
       if (options.reset(t) !== mark) {
         blocks = [];
         mark = options.reset(t);
@@ -103,6 +136,8 @@ function makeLayer(options, width, height) {
       const minY = options.padding;
       const maxX = Math.max(minX, width - options.size - options.padding);
       const maxY = Math.max(minY, height - options.size - options.padding);
+      // How far the next block sits from the previous one.
+      // 0.75 means 75% of the block size. Bigger number, bigger gaps.
       const distance = options.size * 0.75;
       while (blocks.length < count) {
         const at = blocks.length
@@ -116,6 +151,10 @@ function makeLayer(options, width, height) {
               random,
             )
           : {
+              // The first block starts on the right edge.
+              // Its y is a random height. Change maxX to minX to start on the left.
+              // angle -Math.PI / 2 means the first step goes up.
+              // 0 is right, Math.PI is left, Math.PI / 2 is down.
               x: maxX,
               y: minY + random() * (maxY - minY),
               angle: -Math.PI / 2,
@@ -127,6 +166,7 @@ function makeLayer(options, width, height) {
             angle: -Math.PI / 2,
           },
         ];
+        // Old blocks are filled to `full`. The newest block only grows to `step`.
         grow(
           positions,
           at.x,
@@ -151,6 +191,7 @@ function makeLayer(options, width, height) {
         );
       }
     },
+    // Paint the blocks. The newest block and its newest spot get highlight colors.
     draw(ctx) {
       const { main, blockHighlight, stepHighlight } = options.color;
       for (let b = 0; b < blocks.length; b++) {
@@ -168,11 +209,38 @@ function makeLayer(options, width, height) {
   };
 }
 
+// This is the part to edit.
+//
+// t is the current time. Values you can use:
+//   t.second       0 to 59
+//   t.minute       0 to 59
+//   t.hour         0 to 23
+//   t.dayOfMonth   1 to 31
+//   t.month        0 to 11. January is 0, December is 11.
+//   t.unix         the time in seconds. Use this for seed.
+//
+// Each layer has these settings:
+//   reset    when this number changes, the layer clears and starts again
+//   seed     a number that stays the same until reset. Same seed, same picture.
+//            Do not divide by t.minute or t.hour. They are 0 at the start, and the picture breaks.
+//   count    how many blocks to show
+//   step     how far the newest block has grown
+//   full     how far a finished block grew. 60 matches one spot per second.
+//   size     width and height of one block, in pixels
+//   padding  empty space at the edge of the canvas, in pixels
+//   radius   [smallest ink spot, biggest ink spot]
+//   color.main            finished blocks
+//   color.blockHighlight  the block that is still growing
+//   color.stepHighlight   the newest ink spot
+//
+// Layers are drawn from first to last. The last layer is painted on top.
+// To add a layer, copy a makeLayer({ ... }) block and put a comma after the one before it.
 function paintCanvas(canvas, time) {
   const { width, height } = canvas;
   const ctx = canvas.getContext("2d");
   const blockSize = 100;
   const layers = [
+    // Minutes. One block per minute of this hour. The newest block grows with the seconds.
     makeLayer(
       {
         reset: (t) => t.hour,
@@ -192,6 +260,7 @@ function paintCanvas(canvas, time) {
       width,
       height,
     ),
+    // Hours. One block per hour of this day. The newest block grows with the minutes.
     makeLayer(
       {
         reset: (t) => t.dayOfMonth,
@@ -211,6 +280,7 @@ function paintCanvas(canvas, time) {
       width,
       height,
     ),
+    // Days. One block per day of this month. The newest block grows with the hours.
     makeLayer(
       {
         reset: (t) => t.month,
@@ -232,6 +302,7 @@ function paintCanvas(canvas, time) {
     ),
   ];
 
+  // Every second: update the layers, wipe the canvas, draw them again.
   function paint(t) {
     for (const layer of layers) layer.sync(t);
     ctx.clearRect(0, 0, width, height);

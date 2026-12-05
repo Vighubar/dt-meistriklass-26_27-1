@@ -40,3 +40,7 @@ body {
 #canvas {
   outline: 1px solid red;
 }
+
+.mirror {
+  transform: scaleX(-1);
+}
