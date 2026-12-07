@@ -1,19 +1,29 @@
-// This file draws ink on the canvas. The ink follows the clock.
-//
-// You will mostly work in paintCanvas, at the bottom of this file.
-// Each makeLayer({ ... }) block is one layer of ink.
-// To add a layer, copy one of those blocks and change its settings.
-// The functions above paintCanvas are the tools. You can change the
-// numbers in them. You usually do not need to rewrite the functions.
+// Ink clock. The ink follows the time.
 
-function initPage() {
-  // index.html has <canvas id="canvas">. This finds it and starts drawing.
-  // The canvas width and height in index.html set how big the picture is.
-  const canvas = document.getElementById("canvas");
-  if (canvas) paintCanvas(canvas, TIME);
+// The first colour is January, the second February, and so on.
+const COLORS = [
+  "#06F039", "#C94816", "#473976", "#474B10", "#1F4576", "#E5D368", "#2F3C0A",
+  "#CEAE65", "#69A9C8", "#BA7E6B", "#6FD51E", "#1A5CB6", "#44684B", "#C00F2C",
+  "#E06F6A", "#DDBC63", "#A970F6", "#1586AC", "#96ABCA", "#F6A16D", "#309C5A",
+  "#972F58", "#620EBF", "#30CC91", "#9C643A", "#E867AA", "#E3CE18", "#3C8932",
+  "#3D6366", "#AB534D", "#F31DFF",
+];
+
+// Makes a colour lighter. 0 keeps it the same, 1 makes it white.
+function lighten(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(c + (255 - c) * amount);
+  return `rgb(${mix(n >> 16)}, ${mix((n >> 8) & 255)}, ${mix(n & 255)})`;
 }
 
-// Wait until the page is ready, then start.
+// How see-through each month is in the year view.
+const YEAR_OPACITY = 0.45;
+
+function initPage() {
+  const canvas = document.getElementById("canvas");
+  if (canvas) startClock(canvas, TIME);
+}
+
 document.addEventListener("DOMContentLoaded", initPage);
 
 // Makes random numbers that are the same on every computer.
@@ -115,50 +125,25 @@ function grow(positions, x0, y0, size, count, radius, random) {
 }
 
 // One layer is a chain of blocks. Each block is a square full of ink spots.
-// The chain grows from the block before it, the same way spots grow inside a block.
-// options is the settings object you write in paintCanvas.
+// The layer is rebuilt from its seed every second, so reloading the page
+// shows the same picture.
 function makeLayer(options, width, height) {
   let blocks = [];
-  let mark = null;
-  let random = null;
 
   return {
-    // Update the blocks for this moment in time.
     sync(t) {
-      // When reset changes (a new hour, a new day, ...), start this layer over.
-      if (options.reset(t) !== mark) {
-        blocks = [];
-        mark = options.reset(t);
-        random = mulberry32(options.seed(t));
-      }
+      const random = mulberry32(options.seed(t));
       const count = options.count(t);
-      const minX = options.padding;
-      const minY = options.padding;
-      const maxX = Math.max(minX, width - options.size - options.padding);
-      const maxY = Math.max(minY, height - options.size - options.padding);
-      // How far the next block sits from the previous one.
-      // 0.75 means 75% of the block size. Bigger number, bigger gaps.
+      const min = options.padding;
+      const maxX = Math.max(min, width - options.size - options.padding);
+      const maxY = Math.max(min, height - options.size - options.padding);
       const distance = options.size * 0.75;
+
+      blocks = [];
       while (blocks.length < count) {
         const at = blocks.length
-          ? nextPoint(
-              blocks[blocks.length - 1],
-              minX,
-              minY,
-              maxX,
-              maxY,
-              distance,
-              random,
-            )
-          : {
-              // The first block starts on the right edge.
-              // Its y is a random height. Change maxX to minX to start on the left.
-              // angle -Math.PI / 2 means the first step goes up.
-              // 0 is right, Math.PI is left, Math.PI / 2 is down.
-              x: maxX,
-              y: minY + random() * (maxY - minY),
-              angle: -Math.PI / 2,
-            };
+          ? nextPoint(blocks[blocks.length - 1], min, min, maxX, maxY, distance, random)
+          : { x: maxX, y: min + random() * (maxY - min), angle: -Math.PI / 2 };
         const positions = [
           {
             x: at.x + options.size / 2,
@@ -166,42 +151,24 @@ function makeLayer(options, width, height) {
             angle: -Math.PI / 2,
           },
         ];
-        // Old blocks are filled to `full`. The newest block only grows to `step`.
-        grow(
-          positions,
-          at.x,
-          at.y,
-          options.size,
-          blocks.length === count - 1 ? options.step(t) : options.full,
-          options.radius,
-          random,
-        );
+        // Finished blocks are full. The newest one only grows to `step`.
+        const isNewest = blocks.length === count - 1;
+        const spots = isNewest ? options.step(t) : options.full;
+        grow(positions, at.x, at.y, options.size, spots, options.radius, random);
         blocks.push({ x: at.x, y: at.y, angle: at.angle, positions });
       }
-      if (count > 0) {
-        const current = blocks[count - 1];
-        grow(
-          current.positions,
-          current.x,
-          current.y,
-          options.size,
-          options.step(t),
-          options.radius,
-          random,
-        );
-      }
     },
-    // Paint the blocks. The newest block and its newest spot get highlight colors.
-    draw(ctx) {
-      const { main, blockHighlight, stepHighlight } = options.color;
+
+    // The newest block is lighter, and its newest spot is lighter still.
+    draw(ctx, color, live) {
       for (let b = 0; b < blocks.length; b++) {
         const positions = blocks[b].positions;
-        const isCurrentBlock = b === blocks.length - 1;
+        const isCurrentBlock = live && b === blocks.length - 1;
         for (let i = 1; i < positions.length; i++) {
           const isCurrentStep = isCurrentBlock && i === positions.length - 1;
-          ctx.fillStyle = main;
-          if (isCurrentBlock) ctx.fillStyle = blockHighlight;
-          if (isCurrentStep) ctx.fillStyle = stepHighlight;
+          ctx.fillStyle = color;
+          if (isCurrentBlock) ctx.fillStyle = lighten(color, 0.4);
+          if (isCurrentStep) ctx.fillStyle = lighten(color, 0.75);
           drawInkBlob(ctx, positions[i].blob);
         }
       }
@@ -209,104 +176,136 @@ function makeLayer(options, width, height) {
   };
 }
 
-// This is the part to edit.
-//
-// t is the current time. Values you can use:
-//   t.second       0 to 59
-//   t.minute       0 to 59
-//   t.hour         0 to 23
-//   t.dayOfMonth   1 to 31
-//   t.month        0 to 11. January is 0, December is 11.
-//   t.unix         the time in seconds. Use this for seed.
-//
-// Each layer has these settings:
-//   reset    when this number changes, the layer clears and starts again
-//   seed     a number that stays the same until reset. Same seed, same picture.
-//            Do not divide by t.minute or t.hour. They are 0 at the start, and the picture breaks.
-//   count    how many blocks to show
-//   step     how far the newest block has grown
-//   full     how far a finished block grew. 60 matches one spot per second.
-//   size     width and height of one block, in pixels
-//   padding  empty space at the edge of the canvas, in pixels
-//   radius   [smallest ink spot, biggest ink spot]
-//   color.main            finished blocks
-//   color.blockHighlight  the block that is still growing
-//   color.stepHighlight   the newest ink spot
-//
-// Layers are drawn from first to last. The last layer is painted on top.
-// To add a layer, copy a makeLayer({ ... }) block and put a comma after the one before it.
-function paintCanvas(canvas, time) {
+// Makes a function that draws one month's picture on a canvas.
+function makeMonthPainter(canvas) {
   const { width, height } = canvas;
   const ctx = canvas.getContext("2d");
   const blockSize = 100;
+  const shared = {
+    size: blockSize,
+    padding: 10,
+    radius: [blockSize * 0.15, blockSize * 0.025],
+    full: 60,
+  };
+
   const layers = [
-    // Minutes. One block per minute of this hour. The newest block grows with the seconds.
+    // Minutes of this hour.
     makeLayer(
       {
-        reset: (t) => t.hour,
-        seed: (t) => Math.floor(t.unix / (t.minute * t.hour)),
+        ...shared,
+        seed: (t) => t.year * 100000 + t.dayOfYear * 100 + t.hour,
         count: (t) => t.minute + 1,
         step: (t) => t.second + 1,
-        full: 60,
-        size: blockSize,
-        padding: 10,
-        radius: [blockSize * 0.15, blockSize * 0.025],
-        color: {
-          main: "rgb(255,0,0)",
-          blockHighlight: "rgb(255,128,128)",
-          stepHighlight: "rgb(255,200,200)",
-        },
       },
       width,
       height,
     ),
-    // Hours. One block per hour of this day. The newest block grows with the minutes.
+    // Hours of this day.
     makeLayer(
       {
-        reset: (t) => t.dayOfMonth,
-        seed: (t) => Math.floor(t.unix / 24),
+        ...shared,
+        seed: (t) => t.year * 1000 + t.dayOfYear,
         count: (t) => t.hour + 1,
-        step: (t) => t.minute,
-        full: 60,
-        size: blockSize,
-        padding: 10,
-        radius: [blockSize * 0.15, blockSize * 0.025],
-        color: {
-          main: "rgb(0,0,255)",
-          blockHighlight: "rgb(128,128,255)",
-          stepHighlight: "rgb(200,200,255)",
-        },
+        step: (t) => t.minute + 1,
       },
       width,
       height,
     ),
-    // Days. One block per day of this month. The newest block grows with the hours.
+    // Days of this month.
     makeLayer(
       {
-        reset: (t) => t.month,
-        seed: (t) => Math.floor(t.unix / t.daysInMonth),
+        ...shared,
+        seed: (t) => t.year * 100 + t.month,
         count: (t) => t.dayOfMonth,
-        step: (t) => t.hour,
-        full: 60,
-        size: blockSize,
-        padding: 10,
-        radius: [blockSize * 0.15, blockSize * 0.025],
-        color: {
-          main: "rgb(0,255,0)",
-          blockHighlight: "rgb(128,255,128)",
-          stepHighlight: "rgb(200,255,200)",
-        },
+        step: (t) => Math.floor((t.hour + 1) * 2.5), // 24 hours -> 60 spots
       },
       width,
       height,
     ),
   ];
 
-  // Every second: update the layers, wipe the canvas, draw them again.
-  function paint(t) {
-    for (const layer of layers) layer.sync(t);
+  // live = true highlights the newest ink.
+  return function (t, live) {
     ctx.clearRect(0, 0, width, height);
-    for (const layer of layers) layer.draw(ctx);
+    for (const layer of layers) {
+      layer.sync(t);
+      layer.draw(ctx, COLORS[t.month], live);
+    }
+  };
+}
+
+// The last second of a month: how its finished picture looks.
+function endOfMonth(year, month) {
+  const lastDay = Date.UTC(year, month + 1, 0);
+  return {
+    year,
+    month,
+    dayOfMonth: new Date(lastDay).getUTCDate(),
+    dayOfYear: Math.round((lastDay - Date.UTC(year, 0, 0)) / 86400000),
+    hour: 23,
+    minute: 59,
+    second: 59,
+  };
+}
+
+function copyCanvas(source) {
+  const canvas = document.createElement("canvas");
+  canvas.width = source.width;
+  canvas.height = source.height;
+  return canvas;
+}
+
+function startClock(canvas, time) {
+  const ctx = canvas.getContext("2d");
+  const current = copyCanvas(canvas);
+  const paintCurrent = makeMonthPainter(current);
+  const finished = {}; // finished months, drawn once and remembered
+
+  const menu = document.getElementById("menu");
+  const back = document.getElementById("back");
+  // mirror.html has no menu. Add ?view=year to its link to see the year.
+  let view = menu ? null : new URLSearchParams(location.search).get("view") || "month";
+
+  function finishedMonth(year, month) {
+    const key = `${year}-${month}`;
+    if (!finished[key]) {
+      finished[key] = copyCanvas(canvas);
+      makeMonthPainter(finished[key])(endOfMonth(year, month), false);
+    }
+    return finished[key];
+  }
+
+  function paint(t) {
+    if (!view) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    paintCurrent(t, true);
+
+    if (view === "month") {
+      ctx.drawImage(current, 0, 0);
+      return;
+    }
+
+    // Year view: earlier months underneath, the current month on top.
+    ctx.globalAlpha = YEAR_OPACITY;
+    for (let month = 0; month < t.month; month++) {
+      ctx.drawImage(finishedMonth(t.year, month), 0, 0);
+    }
+    ctx.drawImage(current, 0, 0);
+    ctx.globalAlpha = 1;
+  }
+
+  function show(nextView) {
+    view = nextView;
+    menu.hidden = view !== null;
+    back.hidden = view === null;
+    canvas.hidden = view === null;
+    paint(time.now());
+  }
+
+  if (menu) {
+    document.getElementById("psychosis").onclick = () => show("month");
+    document.getElementById("schizophrenia").onclick = () => show("year");
+    back.onclick = () => show(null);
   }
 
   time.on("second", paint);
