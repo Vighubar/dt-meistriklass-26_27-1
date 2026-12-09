@@ -162,13 +162,14 @@ function makeLayer(options, width, height) {
     // The newest block is lighter, and its newest spot is lighter still.
     draw(ctx, color, live) {
       for (let b = 0; b < blocks.length; b++) {
+        const blockColor = typeof color === "function" ? color(b) : color;
         const positions = blocks[b].positions;
         const isCurrentBlock = live && b === blocks.length - 1;
         for (let i = 1; i < positions.length; i++) {
           const isCurrentStep = isCurrentBlock && i === positions.length - 1;
-          ctx.fillStyle = color;
-          if (isCurrentBlock) ctx.fillStyle = lighten(color, 0.4);
-          if (isCurrentStep) ctx.fillStyle = lighten(color, 0.75);
+          ctx.fillStyle = blockColor;
+          if (isCurrentBlock) ctx.fillStyle = lighten(blockColor, 0.4);
+          if (isCurrentStep) ctx.fillStyle = lighten(blockColor, 0.75);
           drawInkBlob(ctx, positions[i].blob);
         }
       }
@@ -176,122 +177,128 @@ function makeLayer(options, width, height) {
   };
 }
 
-// Makes a function that draws one month's picture on a canvas.
-function makeMonthPainter(canvas) {
+// The year view counts from the first day of this year and never resets.
+const START_YEAR = 2026;
+const DAY_MS = 86400000;
+
+// Days since 1 January of START_YEAR.
+function dayCount(t) {
+  return Math.round(
+    (Date.UTC(t.year, t.month, t.dayOfMonth) - Date.UTC(START_YEAR, 0, 1)) / DAY_MS,
+  );
+}
+
+// 1 January 2026 was a Thursday, so weeks (Monday to Sunday) are counted
+// from the Monday before it. Week 0 is the week that holds 1 January.
+function weekCount(t) {
+  return Math.floor((dayCount(t) + 3) / 7);
+}
+
+// Months since January of START_YEAR.
+function monthCount(t) {
+  return (t.year - START_YEAR) * 12 + t.month;
+}
+
+// The day of the month (1 to 31) of the day that is `days` after 1 January.
+function dayOfMonthAt(days) {
+  return new Date(Date.UTC(START_YEAR, 0, 1) + days * DAY_MS).getUTCDate();
+}
+
+// Every layer has a fixed seed. The shape never depends on the date, so
+// every day, month and year draws the same pattern. Only the colour changes.
+const SHARED = {
+  size: 100,
+  padding: 10,
+  radius: [15, 2.5],
+  full: 60,
+};
+
+// PSYCHOSIS (month): seconds, minutes and hours. One colour for each day.
+const MONTH_LAYERS = [
+  {
+    seed: () => 11,
+    count: (t) => t.minute + 1, // minutes of this hour
+    step: (t) => t.second + 1,
+    color: (t) => COLORS[t.dayOfMonth - 1],
+  },
+  {
+    seed: () => 22,
+    count: (t) => t.hour + 1, // hours of this day
+    step: (t) => t.minute + 1,
+    color: (t) => COLORS[t.dayOfMonth - 1],
+  },
+  {
+    seed: () => 33,
+    count: (t) => t.dayOfMonth, // days of this month
+    step: (t) => Math.floor((t.hour + 1) * 2.5),
+    color: (t) => COLORS[t.dayOfMonth - 1],
+  },
+];
+
+// SCHIZOPHRENIA (year): psychosis one scale up.
+// It uses the same seeds as psychosis, so it draws the same shapes:
+//   seconds/minutes shape -> days of this week
+//   hours shape           -> weeks (all of them, they never reset)
+//   days shape            -> months (all of them, they never reset)
+// Colours come from the same list as psychosis. Each day and week uses the
+// colour of its day of the month, and each month has its own colour.
+const YEAR_LAYERS = [
+  {
+    seed: () => 11,
+    count: (t) => t.weekday + 1, // days of this week (starts over on Monday)
+    step: (t) => Math.floor((t.hour + 1) * 2.5),
+    // block 0 is Monday. The newest block is today.
+    color: (t) => (block) =>
+      COLORS[dayOfMonthAt(dayCount(t) - (t.weekday - block)) - 1],
+  },
+  {
+    seed: () => 22,
+    count: (t) => weekCount(t) + 1, // every week so far
+    step: (t) => Math.floor(((t.weekday + 1) / 7) * 60),
+    // a week takes the colour of its Thursday's day of the month
+    color: () => (block) => COLORS[dayOfMonthAt(block * 7) - 1],
+  },
+  {
+    seed: () => 33,
+    count: (t) => monthCount(t) + 1, // every month so far
+    step: (t) => Math.floor((t.dayOfMonth / t.daysInMonth) * 60),
+    color: () => (block) => COLORS[block % 12],
+  },
+];
+
+// Makes a function that draws a set of layers on the canvas.
+function makePainter(canvas, specs, opacity) {
   const { width, height } = canvas;
   const ctx = canvas.getContext("2d");
-  const blockSize = 100;
-  const shared = {
-    size: blockSize,
-    padding: 10,
-    radius: [blockSize * 0.15, blockSize * 0.025],
-    full: 60,
-  };
-
-  const layers = [
-    // Minutes of this hour.
-    makeLayer(
-      {
-        ...shared,
-        seed: (t) => t.year * 100000 + t.dayOfYear * 100 + t.hour,
-        count: (t) => t.minute + 1,
-        step: (t) => t.second + 1,
-      },
-      width,
-      height,
-    ),
-    // Hours of this day.
-    makeLayer(
-      {
-        ...shared,
-        seed: (t) => t.year * 1000 + t.dayOfYear,
-        count: (t) => t.hour + 1,
-        step: (t) => t.minute + 1,
-      },
-      width,
-      height,
-    ),
-    // Days of this month.
-    makeLayer(
-      {
-        ...shared,
-        seed: (t) => t.year * 100 + t.month,
-        count: (t) => t.dayOfMonth,
-        step: (t) => Math.floor((t.hour + 1) * 2.5), // 24 hours -> 60 spots
-      },
-      width,
-      height,
-    ),
-  ];
-
-  // live = true highlights the newest ink.
-  return function (t, live) {
-    ctx.clearRect(0, 0, width, height);
-    for (const layer of layers) {
+  const layers = specs.map((spec) => ({
+    layer: makeLayer({ ...SHARED, ...spec }, width, height),
+    color: spec.color,
+  }));
+  return function (t) {
+    ctx.globalAlpha = opacity;
+    for (const { layer, color } of layers) {
       layer.sync(t);
-      layer.draw(ctx, COLORS[t.month], live);
+      layer.draw(ctx, color(t), true);
     }
+    ctx.globalAlpha = 1;
   };
-}
-
-// The last second of a month: how its finished picture looks.
-function endOfMonth(year, month) {
-  const lastDay = Date.UTC(year, month + 1, 0);
-  return {
-    year,
-    month,
-    dayOfMonth: new Date(lastDay).getUTCDate(),
-    dayOfYear: Math.round((lastDay - Date.UTC(year, 0, 0)) / 86400000),
-    hour: 23,
-    minute: 59,
-    second: 59,
-  };
-}
-
-function copyCanvas(source) {
-  const canvas = document.createElement("canvas");
-  canvas.width = source.width;
-  canvas.height = source.height;
-  return canvas;
 }
 
 function startClock(canvas, time) {
   const ctx = canvas.getContext("2d");
-  const current = copyCanvas(canvas);
-  const paintCurrent = makeMonthPainter(current);
-  const finished = {}; // finished months, drawn once and remembered
+  const paintMonth = makePainter(canvas, MONTH_LAYERS, 1);
+  const paintYear = makePainter(canvas, YEAR_LAYERS, YEAR_OPACITY);
 
   const menu = document.getElementById("menu");
   const back = document.getElementById("back");
   // mirror.html has no menu. Add ?view=year to its link to see the year.
   let view = menu ? null : new URLSearchParams(location.search).get("view") || "month";
 
-  function finishedMonth(year, month) {
-    const key = `${year}-${month}`;
-    if (!finished[key]) {
-      finished[key] = copyCanvas(canvas);
-      makeMonthPainter(finished[key])(endOfMonth(year, month), false);
-    }
-    return finished[key];
-  }
-
   function paint(t) {
     if (!view) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    paintCurrent(t, true);
-
-    if (view === "month") {
-      ctx.drawImage(current, 0, 0);
-      return;
-    }
-
-    // Year view: earlier months underneath, the current month on top.
-    ctx.globalAlpha = YEAR_OPACITY;
-    for (let month = 0; month < t.month; month++) {
-      ctx.drawImage(finishedMonth(t.year, month), 0, 0);
-    }
-    ctx.drawImage(current, 0, 0);
-    ctx.globalAlpha = 1;
+    if (view === "year") paintYear(t);
+    else paintMonth(t);
   }
 
   function show(nextView) {
